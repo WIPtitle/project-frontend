@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect, useCallback, useRef, useMemo } from "react"
+import { useState, useEffect, useCallback, useRef, useMemo, type RefObject } from "react"
 import { Card, CardContent, CardFooter } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog"
@@ -25,11 +25,46 @@ import {
   getAllRtspCameras,
 } from "@/lib/api"
 import type { Recording, RTSPCamera, StorageInfo, Permission } from "@/types"
-import { FileVideo2, Loader2, Filter } from "lucide-react"
+import { FileVideo2, Loader2, Filter, Maximize, Minimize } from "lucide-react"
+import { getDialogFullscreenGuards, isFullscreenActive, useFullscreen } from "@/lib/fullscreen"
 import { Switch } from "@/components/ui/switch"
 import { Checkbox } from "@/components/ui/checkbox"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Label } from "@/components/ui/label"
+
+function RecordingPlayer({ src, videoRef }: { src: string; videoRef: RefObject<HTMLVideoElement> }) {
+  const containerRef = useRef<HTMLDivElement>(null)
+  const { isFullscreen, toggle } = useFullscreen(containerRef, videoRef)
+
+  return (
+    <div
+      ref={containerRef}
+      className={
+        isFullscreen
+          ? "relative flex h-full w-full items-center justify-center bg-black"
+          : "relative flex items-center justify-center rounded-lg bg-black"
+      }
+    >
+      <video
+        ref={videoRef}
+        controls
+        autoPlay
+        className={isFullscreen ? "h-full w-full object-contain" : "max-h-[60vh] w-full object-contain"}
+        src={src}
+      >
+        Your browser does not support the video tag.
+      </video>
+      <button
+        type="button"
+        onClick={toggle}
+        aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
+        className="absolute right-3 top-3 z-20 rounded-md bg-black/60 p-2 text-zinc-50 hover:bg-black/80 focus:outline-none focus:ring-2 focus:ring-ring"
+      >
+        {isFullscreen ? <Minimize className="h-5 w-5" /> : <Maximize className="h-5 w-5" />}
+      </button>
+    </div>
+  )
+}
 
 export enum RecordingType {
   ALARM = "ALARM",
@@ -49,6 +84,7 @@ export default function Recordings({ permissions }: RecordingsProps) {
   const [storageInfo, setStorageInfo] = useState<StorageInfo | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [selectedRecording, setSelectedRecording] = useState<Recording | null>(null)
+  const recordingVideoRef = useRef<HTMLVideoElement>(null)
   const [showAlarmRecordings, setShowAlarmRecordings] = useState(false)
   const [loading, setLoading] = useState(false)
   const [initialLoading, setInitialLoading] = useState(true)
@@ -449,8 +485,17 @@ export default function Recordings({ permissions }: RecordingsProps) {
       )}
 
       {/* Video Streaming Dialog */}
-      <Dialog open={!!selectedRecording} onOpenChange={() => setSelectedRecording(null)}>
-        <DialogContent className="sm:max-w-4xl max-h-[90vh] flex flex-col bg-zinc-800 text-zinc-50">
+      <Dialog
+        open={!!selectedRecording}
+        onOpenChange={(open) => {
+          if (!open && isFullscreenActive(recordingVideoRef.current)) return
+          setSelectedRecording(null)
+        }}
+      >
+        <DialogContent
+          className="sm:max-w-4xl max-h-[90vh] flex flex-col bg-zinc-800 text-zinc-50"
+          {...getDialogFullscreenGuards(() => recordingVideoRef.current)}
+        >
           <DialogHeader>
             <DialogTitle>Recording: {selectedRecording ? formatRecordingName(selectedRecording.name) : ""}</DialogTitle>
             <DialogDescription>
@@ -460,16 +505,7 @@ export default function Recordings({ permissions }: RecordingsProps) {
           </DialogHeader>
 
           {selectedRecording && (
-            <div className="flex-grow overflow-hidden">
-              <video
-                controls
-                autoPlay
-                className="w-full h-full object-contain"
-                src={getRecordingStreamUrl(selectedRecording.id)}
-              >
-                Your browser does not support the video tag.
-              </video>
-            </div>
+            <RecordingPlayer src={getRecordingStreamUrl(selectedRecording.id)} videoRef={recordingVideoRef} />
           )}
         </DialogContent>
       </Dialog>
