@@ -398,7 +398,7 @@ export default function Alarm({ permissions }: AlarmProps) {
   )
 
   return (
-    <div className="-mx-4 px-0 py-6 sm:mx-0 sm:p-6">
+    <div className="p-6">
       <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center mb-6">
         <h1 className="text-3xl font-bold text-zinc-50 mb-2 sm:mb-0">Alarm dashboard</h1>
         <Dialog
