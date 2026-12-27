@@ -560,7 +560,7 @@ export default function Alarm({ permissions }: AlarmProps) {
           onReorder={handleReorder}
           renderItem={(group) => (
             <Card key={group.id} data-testid={`group-card-${group.id}`} className="bg-zinc-800 border-zinc-700 flex flex-col flex-1">
-              <CardHeader className="p-3 pb-1">
+              <CardHeader className="p-3 pb-0">
                 <CardTitle className="text-zinc-50 text-lg flex items-center gap-2">
                   <GripVertical
                     data-testid={`group-grip-${group.id}`}
@@ -573,12 +573,12 @@ export default function Alarm({ permissions }: AlarmProps) {
                       ⚠️
                     </span>
                   )}
+                  <span className={`${getStatusColor(group.status)} font-semibold text-sm`}>
+                    Status: {statusMapping[group.status]}
+                  </span>
                 </CardTitle>
-                <p className={`${getStatusColor(group.status)} font-semibold text-sm`}>
-                  Status: {statusMapping[group.status]}
-                </p>
               </CardHeader>
-              <CardContent className="flex-grow px-3 py-1">
+              <CardContent className="flex-grow px-3 py-0">
                 <GroupSection title="Timings" testId={`group-section-timings-${group.id}`}>
                   <p>Wait to start alarm: {group.wait_to_start_alarm}s</p>
                   {groupSensors[group.id]?.length > 0 && <p>Wait to fire alarm: {group.wait_to_fire_alarm}s</p>}
@@ -609,11 +609,12 @@ export default function Alarm({ permissions }: AlarmProps) {
                   </GroupSection>
                 )}
               </CardContent>
-              <CardFooter className="flex flex-col mt-auto p-3 pt-1">
+              <CardFooter className="flex flex-col mt-auto p-3 pt-1 gap-1.5">
                 {permissions.includes(Permission.MODIFY_DEVICES) && (
-                  <div className="flex w-full mb-2">
+                  <div className="flex w-full">
                     <Button
                       variant="outline"
+                      size="sm"
                       className="flex-1 mr-1 bg-zinc-700 text-zinc-50 hover:bg-zinc-600"
                       onClick={() => handleEditGroup(group)}
                       disabled={group.status !== DeviceGroupStatus.IDLE}
@@ -624,6 +625,7 @@ export default function Alarm({ permissions }: AlarmProps) {
                       <AlertDialogTrigger asChild>
                         <Button
                           variant="destructive"
+                          size="sm"
                           className="flex-1 ml-1 bg-red-900 hover:bg-red-800"
                           disabled={group.status !== DeviceGroupStatus.IDLE}
                         >
