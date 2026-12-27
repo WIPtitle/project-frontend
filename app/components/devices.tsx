@@ -697,14 +697,14 @@ export default function Component({ permissions }: DeviceProps) {
         open={!!selectedStreamCamera}
         onOpenChange={(open) => {
           if (!open) {
-            if (isFullscreenActive(streamVideoRef.current)) return
+            if (isFullscreenActive()) return
             setSelectedStreamCamera(null)
           }
         }}
       >
         <DialogContent
           className="sm:max-w-4xl max-h-[90vh] flex flex-col bg-zinc-800 text-zinc-50"
-          {...getDialogFullscreenGuards(() => streamVideoRef.current)}
+          {...getDialogFullscreenGuards()}
         >
           <DialogHeader>
             <DialogTitle className="flex items-center justify-between">

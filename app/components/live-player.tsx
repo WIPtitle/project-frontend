@@ -29,7 +29,7 @@ export function LivePlayer({ ip, videoRef }: LivePlayerProps) {
   const [status, setStatus] = useState<Status>("connecting")
   const [legacy, setLegacy] = useState(false)
   const [attempt, setAttempt] = useState(0)
-  const { isFullscreen, toggle } = useFullscreen(containerRef, videoRef)
+  const { supported, isFullscreen, toggle } = useFullscreen(containerRef)
 
   useEffect(() => {
     const current = videoRef.current
@@ -329,14 +329,16 @@ export function LivePlayer({ ip, videoRef }: LivePlayerProps) {
           </Button>
         </div>
       )}
-      <button
-        type="button"
-        onClick={toggle}
-        aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
-        className="absolute bottom-3 right-3 z-20 rounded-md before:absolute before:-inset-2 before:content-[''] bg-black/60 p-2 text-zinc-50 hover:bg-black/80 focus:outline-none focus:ring-2 focus:ring-ring"
-      >
-        {isFullscreen ? <Minimize className="h-5 w-5" /> : <Maximize className="h-5 w-5" />}
-      </button>
+      {supported && (
+        <button
+          type="button"
+          onClick={toggle}
+          aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
+          className="absolute bottom-3 right-3 z-20 rounded-md before:absolute before:-inset-2 before:content-[''] bg-black/60 p-2 text-zinc-50 hover:bg-black/80 focus:outline-none focus:ring-2 focus:ring-ring"
+        >
+          {isFullscreen ? <Minimize className="h-5 w-5" /> : <Maximize className="h-5 w-5" />}
+        </button>
+      )}
     </div>
   )
 }
