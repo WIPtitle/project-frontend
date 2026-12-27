@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useRef } from "react"
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
 import { Avatar, AvatarImage } from "@/components/ui/avatar"
 import { usePathname, useRouter } from "next/navigation"
@@ -14,6 +14,7 @@ import UserManagement from "./user-management"
 import Notifications from "./notifications"
 import Irrigation from "./irrigation"
 import { getUserMyself, logout } from "@/lib/api"
+import { closeEventStream, retainEventStream, setEventStreamSessionLostHandler } from "@/lib/event-stream"
 import { type User, Permission } from "@/types"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
@@ -97,6 +98,7 @@ export default function TabLayout() {
   }
 
   const handleLogout = () => {
+    closeEventStream()
     logout()
     setToken(null)
     setCurrentUser(null)
@@ -104,6 +106,19 @@ export default function TabLayout() {
     localStorage.removeItem("tokenExpiry")
     router.push("/")
   }
+
+  const hasSession = !!token && !!currentUser
+  const handleLogoutRef = useRef(handleLogout)
+  handleLogoutRef.current = handleLogout
+  useEffect(() => {
+    if (!hasSession) return
+    setEventStreamSessionLostHandler(() => handleLogoutRef.current())
+    const release = retainEventStream()
+    return () => {
+      release()
+      setEventStreamSessionLostHandler(null)
+    }
+  }, [hasSession])
 
   const handleTabChange = (value: string) => {
     router.push(value === "alarm" ? "/" : `/${value}`)

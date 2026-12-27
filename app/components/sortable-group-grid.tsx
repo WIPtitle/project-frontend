@@ -145,10 +145,11 @@ function SortableItem({ id, dimmed, children }: SortableItemProps) {
 type SortableGroupGridProps<T extends { id: number }> = {
   items: T[]
   onReorder: (ids: number[]) => void
+  onDragActiveChange?: (active: boolean) => void
   renderItem: (item: T, overlay: boolean) => ReactNode
 }
 
-export function SortableGroupGrid<T extends { id: number }>({ items, onReorder, renderItem }: SortableGroupGridProps<T>) {
+export function SortableGroupGrid<T extends { id: number }>({ items, onReorder, onDragActiveChange, renderItem }: SortableGroupGridProps<T>) {
   const [activeId, setActiveId] = useState<number | null>(null)
   const [multiColumn, setMultiColumn] = useState(false)
   const guard = useRef<{ id: number; until: number } | null>(null)
@@ -195,21 +196,21 @@ export function SortableGroupGrid<T extends { id: number }>({ items, onReorder, 
   const finish = () => {
     if (activeId !== null) guard.current = { id: activeId, until: Date.now() + CLICK_GUARD_MS }
     setActiveId(null)
+    onDragActiveChange?.(false)
   }
 
   const handleDragStart = (event: DragStartEvent) => {
     setActiveId(Number(event.active.id))
+    onDragActiveChange?.(true)
     navigator.vibrate?.(40)
   }
 
   const handleDragEnd = (event: DragEndEvent) => {
-    finish()
     const { active, over } = event
-    if (!over || active.id === over.id) return
-    const from = items.findIndex((i) => i.id === active.id)
-    const to = items.findIndex((i) => i.id === over.id)
-    if (from < 0 || to < 0) return
-    onReorder(arrayMove(items, from, to).map((i) => i.id))
+    const from = over && active.id !== over.id ? items.findIndex((i) => i.id === active.id) : -1
+    const to = over ? items.findIndex((i) => i.id === over.id) : -1
+    if (from >= 0 && to >= 0) onReorder(arrayMove(items, from, to).map((i) => i.id))
+    finish()
   }
 
   const activeItem = activeId === null ? null : items.find((i) => i.id === activeId)

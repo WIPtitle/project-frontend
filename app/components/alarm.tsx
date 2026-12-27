@@ -19,9 +19,9 @@ import {
 import { ChevronRight, GripVertical, Pencil, Trash2 } from "lucide-react"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { SortableGroupGrid } from "@/app/components/sortable-group-grid"
+import { onEventStreamReset, subscribeEvent, useEventStreamDown } from "@/lib/event-stream"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import {
-  getDeviceGroupStatusStream,
   getDeviceGroups,
   createDeviceGroup,
   updateDeviceGroup,
@@ -86,128 +86,91 @@ export default function Alarm({ permissions }: AlarmProps) {
   const [isPinDialogOpen, setIsPinDialogOpen] = useState(false)
   const [selectedGroupId, setSelectedGroupId] = useState<number | null>(null)
   const [groupError, setGroupError] = useState<string | null>(null)
-  const [streamErrors, setStreamErrors] = useState<{ [key: number]: number }>({})
   const [expandedGroups, setExpandedGroups] = useState<{ [key: number]: boolean }>({})
   const [blockedSensors, setBlockedSensors] = useState<HighSensor[] | null>(null)
 
   const desiredOrder = useRef<number[] | null>(null)
   const confirmedOrder = useRef<number[]>([])
   const reorderInFlight = useRef(false)
-  const eventSources = useRef<{ [key: number]: EventSource }>({})
-  const reconnectTimeouts = useRef<{ [key: number]: NodeJS.Timeout }>({})
-  const streamErrorsRef = useRef<{ [key: number]: number }>({})
+  const dragging = useRef(false)
+  const refreshPending = useRef(false)
+  const refreshInFlight = useRef(false)
+  const refreshQueued = useRef(false)
+  const loadSeq = useRef(0)
+  const appliedSeq = useRef(0)
+  const groupsRef = useRef<DeviceGroup[] | null>(null)
+  const liveStatus = useRef<{ [key: number]: DeviceGroupStatus }>({})
+  const streamDown = useEventStreamDown()
+  groupsRef.current = deviceGroups
+  const loadGroups = async (initial: boolean) => {
+    const seq = ++loadSeq.current
+    const groups = await getDeviceGroups()
+    const [groupSensorsData, groupCamerasData] = await Promise.all([
+      Promise.all(groups.map((group) => getDeviceGroupSensors(group.id))),
+      Promise.all(groups.map((group) => getDeviceGroupCameras(group.id))),
+    ])
 
-  const groupKeys = deviceGroups?.map(g => g.id).sort((a, b) => a - b).join(',') ?? ''
-  useEffect(() => { streamErrorsRef.current = streamErrors; })
+    const newGroupSensors: { [key: number]: DeviceGroupSensor[] } = {}
+    const newGroupCameras: { [key: number]: RTSPCamera[] } = {}
+    groups.forEach((group, index) => {
+      newGroupSensors[group.id] = groupSensorsData[index]
+      newGroupCameras[group.id] = groupCamerasData[index]
+    })
 
-  useEffect(() => {
-    // Close event sources for removed groups
-    for (const id in eventSources.current) {
-      if (!deviceGroups?.some((group) => group.id === Number.parseInt(id))) {
-        eventSources.current[id].close()
-        delete eventSources.current[id]
+    if (seq < appliedSeq.current) return
+    if (!initial && (dragging.current || reorderInFlight.current)) {
+      refreshPending.current = true
+      return
+    }
+    appliedSeq.current = seq
+    confirmedOrder.current = groups.map((g) => g.id)
+    desiredOrder.current = null
+    setDeviceGroups(groups.map((g) => ({ ...g, status: liveStatus.current[g.id] ?? g.status })))
+    setGroupSensors(newGroupSensors)
+    setGroupCameras(newGroupCameras)
+  }
 
-        // Clear any pending reconnect timeouts
-        if (reconnectTimeouts.current[id]) {
-          clearTimeout(reconnectTimeouts.current[id])
-          delete reconnectTimeouts.current[id]
+  const refreshGroups = async () => {
+    if (dragging.current || reorderInFlight.current) {
+      refreshPending.current = true
+      return
+    }
+    if (refreshInFlight.current) {
+      refreshQueued.current = true
+      return
+    }
+    refreshPending.current = false
+    refreshInFlight.current = true
+    try {
+      do {
+        refreshQueued.current = false
+        try {
+          await loadGroups(false)
+        } catch (error) {
+          console.error("Failed to refresh device groups:", error)
         }
-      }
-    }
-
-    // Start event sources for new groups
-    for (const group of deviceGroups || []) {
-      if (!eventSources.current[group.id]) {
-        const createEventSource = () => {
-          const stream = getDeviceGroupStatusStream(group.id)
-          eventSources.current[group.id] = stream
-
-          stream.onmessage = (event) => {
-            const status = event.data
-            setDeviceGroups(
-              (prevGroups) => prevGroups?.map((g) => (g.id === group.id ? { ...g, status: status } : g)) || [],
-            )
-            // Reset error count on successful message
-            setStreamErrors((prev) => ({ ...prev, [group.id]: 0 }))
-          }
-
-          stream.onerror = (error) => {
-            console.error(`Error in device group stream for ID ${group.id}:`, error)
-
-            // Increment error count
-            setStreamErrors((prev) => {
-              const errorCount = (prev[group.id] || 0) + 1
-
-              // If too many errors, show a warning
-              if (errorCount > 3) {
-                console.warn(`Device group ${group.id} stream has failed ${errorCount} times`)
-              }
-
-              return { ...prev, [group.id]: errorCount }
-            })
-
-            // EventSource will auto-reconnect, but we can add custom logic
-            // For example, if too many failures, we might want to stop trying
-            if ((streamErrorsRef.current[group.id] || 0) > 10) {
-              console.error(`Too many failures for device group ${group.id}, stopping reconnection attempts`)
-              stream.close()
-              delete eventSources.current[group.id]
-
-              // Try to reconnect after a longer delay
-              reconnectTimeouts.current[group.id] = setTimeout(() => {
-                console.log(`Attempting to reconnect device group ${group.id} stream`)
-                setStreamErrors((prev) => ({ ...prev, [group.id]: 0 }))
-                createEventSource()
-              }, 30000) // Wait 30 seconds before trying again
-            }
-          }
-
-          stream.onopen = () => {
-            console.log(`Connected to device group stream for ID ${group.id}`)
-            // Reset error count on successful connection
-            setStreamErrors((prev) => ({ ...prev, [group.id]: 0 }))
-          }
+        if (dragging.current || reorderInFlight.current) {
+          refreshPending.current = refreshPending.current || refreshQueued.current
+          break
         }
-
-        createEventSource()
-      }
+      } while (refreshQueued.current)
+    } finally {
+      refreshInFlight.current = false
     }
+  }
 
-    return () => {
-      // Cleanup all reconnect timeouts on unmount
-      for (const timeout of Object.values(reconnectTimeouts.current)) {
-        clearTimeout(timeout)
-      }
-    }
-  }, [groupKeys])
+  const refreshGroupsRef = useRef(refreshGroups)
+  refreshGroupsRef.current = refreshGroups
+
+  const flushPendingRefresh = () => {
+    if (refreshPending.current && !dragging.current && !reorderInFlight.current) void refreshGroupsRef.current()
+  }
 
   useEffect(() => {
     const fetchData = async () => {
       setIsLoading(true)
       try {
-        const groups = await getDeviceGroups()
-        confirmedOrder.current = groups.map((g) => g.id)
-        setDeviceGroups(groups)
-
-        // Fetch sensors and cameras for each group
-        const sensorsPromises = groups.map((group) => getDeviceGroupSensors(group.id))
-        const camerasPromises = groups.map((group) => getDeviceGroupCameras(group.id))
-
-        const [groupSensorsData, groupCamerasData] = await Promise.all([
-          Promise.all(sensorsPromises),
-          Promise.all(camerasPromises),
-        ])
-
-        const newGroupSensors: { [key: number]: DeviceGroupSensor[] } = {}
-        const newGroupCameras: { [key: number]: RTSPCamera[] } = {}
-
-        groups.forEach((group, index) => {
-          newGroupSensors[group.id] = groupSensorsData[index]
-          newGroupCameras[group.id] = groupCamerasData[index]
-        })
-
-        setGroupSensors(newGroupSensors)
-        setGroupCameras(newGroupCameras)
+        await loadGroups(true)
       } catch (error) {
         console.error("Failed to fetch data:", error)
         setErrorMessage("Failed to fetch device groups and devices. Please try again later.")
@@ -217,19 +180,33 @@ export default function Alarm({ permissions }: AlarmProps) {
       }
     }
     fetchData()
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // Cleanup on unmount
   useEffect(() => {
+    const offStatus = subscribeEvent(
+      "device-group-status",
+      ({ id, status }: { id: number; status: DeviceGroupStatus }, replayed) => {
+        liveStatus.current[id] = status
+        setDeviceGroups((prev) => (prev ? prev.map((g) => (g.id === id ? { ...g, status } : g)) : prev))
+        const known = groupsRef.current
+        if (!replayed && known && !known.some((g) => g.id === id)) void refreshGroupsRef.current()
+      },
+    )
+    const offChanged = subscribeEvent("device-groups-changed", () => {
+      void refreshGroupsRef.current()
+    })
+    const offSync = subscribeEvent("sync", () => {
+      void refreshGroupsRef.current()
+    })
+    const offReset = onEventStreamReset(() => {
+      liveStatus.current = {}
+    })
     return () => {
-      // Close all event sources when component unmounts
-      for (const source of Object.values(eventSources.current)) {
-        source.close()
-      }
-      // Clear all timeouts
-      for (const timeout of Object.values(reconnectTimeouts.current)) {
-        clearTimeout(timeout)
-      }
+      offStatus()
+      offChanged()
+      offSync()
+      offReset()
     }
   }, [])
 
@@ -308,7 +285,9 @@ export default function Alarm({ permissions }: AlarmProps) {
           setGroupCameras((prev) => ({ ...prev, [existingGroup.id]: updatedCameras }))
         } else {
           const newGroup = await createDeviceGroup(updatedGroup)
-          setDeviceGroups((prevGroups) => [...(prevGroups || []), newGroup])
+          setDeviceGroups((prevGroups) =>
+            prevGroups?.some((group) => group.id === newGroup.id) ? prevGroups : [...(prevGroups || []), newGroup],
+          )
 
           const [newSensors, newCameras] = await Promise.all([
             updateDeviceGroupSensors(
@@ -361,6 +340,7 @@ export default function Alarm({ permissions }: AlarmProps) {
       }
     } finally {
       reorderInFlight.current = false
+      flushPendingRefresh()
     }
   }
 
@@ -591,6 +571,10 @@ export default function Alarm({ permissions }: AlarmProps) {
         <SortableGroupGrid
           items={deviceGroups}
           onReorder={handleReorder}
+          onDragActiveChange={(active) => {
+            dragging.current = active
+            if (!active) flushPendingRefresh()
+          }}
           renderItem={(group, overlay) => {
             const sensorCount = groupSensors[group.id]?.length
             const cameraCount = groupCameras[group.id]?.length ?? 0
@@ -627,7 +611,7 @@ export default function Alarm({ permissions }: AlarmProps) {
                       </h3>
                     </div>
                     <div className="ml-auto flex shrink-0 items-center gap-1 whitespace-nowrap">
-                      {streamErrors[group.id] > 3 && (
+                      {streamDown && (
                         <span className="text-xs text-yellow-500" title="Connection issues detected">
                           ⚠️
                         </span>
