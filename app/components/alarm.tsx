@@ -616,7 +616,7 @@ export default function Alarm({ permissions }: AlarmProps) {
                           ⚠️
                         </span>
                       )}
-                      <p className={`${getStatusColor(group.status)} font-semibold`}>Status: {statusMapping[group.status]}</p>
+                      <p className={`${getStatusColor(group.status)} font-semibold`}>{statusMapping[group.status]}</p>
                     </div>
                   </div>
                   <div className="flex items-center gap-1 px-3 pt-1">
