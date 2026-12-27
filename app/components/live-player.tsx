@@ -44,9 +44,7 @@ export function LivePlayer({ ip, videoRef }: LivePlayerProps) {
     let delay = BACKOFF_START_MS
     let gotFrame = false
     let stateAbort: AbortController | undefined
-
-    setStatus("connecting")
-    setLegacy(false)
+    let generation = 0
 
     const onFrame = () => {
       lastFrameAt = Date.now()
@@ -166,9 +164,9 @@ export function LivePlayer({ ip, videoRef }: LivePlayerProps) {
       void player.play()?.catch?.(() => {})
     }
 
-    const start = async () => {
+    const start = async (gen: number) => {
       const mod = (await import("mpegts.js")).default
-      if (disposed) return
+      if (disposed || gen !== generation) return
       if (!mod.getFeatureList().mseLivePlayback) {
         startLegacy()
         return
@@ -178,7 +176,7 @@ export function LivePlayer({ ip, videoRef }: LivePlayerProps) {
         const state = await getCameraLiveState(ip)
         enabled = state.enabled
       } catch {}
-      if (disposed) return
+      if (disposed || gen !== generation) return
       if (!enabled) {
         startLegacy()
         return
@@ -187,16 +185,44 @@ export function LivePlayer({ ip, videoRef }: LivePlayerProps) {
       connect()
     }
 
-    void start()
-
-    return () => {
-      disposed = true
-      if (reconnectTimer) clearTimeout(reconnectTimer)
-      stateAbort?.abort()
-      destroyPlayer()
+    const releaseVideo = () => {
       video.pause()
       video.removeAttribute("src")
       video.load()
+    }
+
+    const begin = () => {
+      generation++
+      delay = BACKOFF_START_MS
+      setStatus("connecting")
+      setLegacy(false)
+      void start(generation)
+    }
+
+    const pause = () => {
+      generation++
+      if (reconnectTimer) clearTimeout(reconnectTimer)
+      reconnectTimer = undefined
+      stateAbort?.abort()
+      destroyPlayer()
+      releaseVideo()
+    }
+
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") pause()
+      else begin()
+    }
+
+    document.addEventListener("visibilitychange", onVisibility)
+    if (document.visibilityState !== "hidden") begin()
+
+    return () => {
+      disposed = true
+      document.removeEventListener("visibilitychange", onVisibility)
+      if (reconnectTimer) clearTimeout(reconnectTimer)
+      stateAbort?.abort()
+      destroyPlayer()
+      releaseVideo()
     }
   }, [ip, attempt, videoRef])
 
