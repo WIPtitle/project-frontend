@@ -145,10 +145,11 @@ function SortableItem({ id, dimmed, children }: SortableItemProps) {
 type SortableGroupGridProps<T extends { id: number }> = {
   items: T[]
   onReorder: (ids: number[]) => void
+  onDragActiveChange?: (active: boolean) => void
   renderItem: (item: T, overlay: boolean) => ReactNode
 }
 
-export function SortableGroupGrid<T extends { id: number }>({ items, onReorder, renderItem }: SortableGroupGridProps<T>) {
+export function SortableGroupGrid<T extends { id: number }>({ items, onReorder, onDragActiveChange, renderItem }: SortableGroupGridProps<T>) {
   const [activeId, setActiveId] = useState<number | null>(null)
   const [multiColumn, setMultiColumn] = useState(false)
   const guard = useRef<{ id: number; until: number } | null>(null)
@@ -195,10 +196,12 @@ export function SortableGroupGrid<T extends { id: number }>({ items, onReorder, 
   const finish = () => {
     if (activeId !== null) guard.current = { id: activeId, until: Date.now() + CLICK_GUARD_MS }
     setActiveId(null)
+    onDragActiveChange?.(false)
   }
 
   const handleDragStart = (event: DragStartEvent) => {
     setActiveId(Number(event.active.id))
+    onDragActiveChange?.(true)
     navigator.vibrate?.(40)
   }
 

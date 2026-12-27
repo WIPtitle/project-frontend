@@ -289,15 +289,6 @@ export const reorderDeviceGroups = async (groupIds: number[], signal?: AbortSign
   return await response.json()
 }
 
-export const getDeviceGroupStatusStream = (groupId: number) => {
-  const token = getTokenOrThrow()
-  const eventSource = new EventSource(
-    `${getApiBaseUrl()}/devices-manager-service/device-group/${groupId}/status/stream?auth_token=${encodeURIComponent(token)}`,
-    {},
-  )
-  return eventSource
-}
-
 export const getAllUsers = async (): Promise<User[]> => {
   try {
     const response = await fetch(`${getApiBaseUrl()}/auth-service/users`, {
@@ -493,15 +484,6 @@ export const getSensorCurrentStatus = async (sensorId: string): Promise<SensorSt
   } catch (error) {
     throw error
   }
-}
-
-export const getSensorStatusStream = (sensorId: string) => {
-  const token = getTokenOrThrow()
-  const eventSource = new EventSource(
-    `${getApiBaseUrl()}/devices-manager-service/sensor/${sensorId}/status/stream?auth_token=${encodeURIComponent(token)}`,
-    {},
-  )
-  return eventSource
 }
 
 export const updateDeviceGroupCameras = async (groupId: number, cameraIps: string[]): Promise<RTSPCamera[]> => {

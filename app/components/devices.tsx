@@ -36,11 +36,11 @@ import {
   updateRTSPCamera,
   deleteRTSPCamera,
   deleteSensor,
-  getSensorStatusStream,
   getAvailableGpioServers,
   getCameraStreamUrl,
   getCameraSnapshot,
 } from "@/lib/api"
+import { subscribeEvent, useEventStreamDown, useEventStreamState } from "@/lib/event-stream"
 
 import { type RTSPCamera, type Sensor, Permission, type SensorStatus } from "@/types"
 
@@ -80,10 +80,8 @@ export default function Component({ permissions }: DeviceProps) {
   const [isLoadingCameras, setIsLoadingCameras] = useState(true)
   const [isLoadingSensors, setIsLoadingSensors] = useState(true)
   const [isLoadingServers, setIsLoadingServers] = useState(true)
-  const [streamErrors, setStreamErrors] = useState<{ [key: string]: number }>({})
-  const [connectionStatus, setConnectionStatus] = useState<{
-    [key: string]: "connected" | "connecting" | "error" | "unknown"
-  }>({})
+  const streamState = useEventStreamState()
+  const streamDown = useEventStreamDown()
 
   const [selectedStreamCamera, setSelectedStreamCamera] = useState<RTSPCamera | null>(null)
   const [streamLoading, setStreamLoading] = useState(false)
@@ -102,9 +100,6 @@ export default function Component({ permissions }: DeviceProps) {
 
   const canModifyDevices = permissions.includes(Permission.MODIFY_DEVICES)
   const canAccessRecordings = permissions.includes(Permission.ACCESS_RECORDINGS)
-  const eventSources = useRef<{ [key: string]: EventSource }>({})
-  const reconnectTimeouts = useRef<{ [key: string]: NodeJS.Timeout }>({})
-  const streamErrorsRef = useRef<{ [key: string]: number }>({})
 
   useEffect(() => {
     const fetchDevices = async () => {
@@ -131,104 +126,17 @@ export default function Component({ permissions }: DeviceProps) {
     fetchDevices()
   }, [])
 
-  useEffect(() => { streamErrorsRef.current = streamErrors; })
-
   useEffect(() => {
-    for (const sensorId in eventSources.current) {
-      if (!sensors.some((sensor) => sensor.id === sensorId)) {
-        eventSources.current[sensorId].close()
-        delete eventSources.current[sensorId]
-
-        if (reconnectTimeouts.current[sensorId]) {
-          clearTimeout(reconnectTimeouts.current[sensorId])
-          delete reconnectTimeouts.current[sensorId]
-        }
-      }
-    }
-
-    for (const sensor of sensors) {
-      if (!eventSources.current[sensor.id]) {
-        const createEventSource = () => {
-          setConnectionStatus((prev) => ({ ...prev, [sensor.id]: "connecting" }))
-
-          const stream = getSensorStatusStream(sensor.id)
-          eventSources.current[sensor.id] = stream
-
-          stream.onmessage = (event) => {
-            const status = event.data as SensorStatus
-            setSensorStatuses((prevStatuses) => ({
-              ...prevStatuses,
-              [sensor.id]: status,
-            }))
-            setStreamErrors((prev) => ({ ...prev, [sensor.id]: 0 }))
-            setConnectionStatus((prev) => ({ ...prev, [sensor.id]: "connected" }))
-          }
-
-          stream.onerror = (error) => {
-            console.error(`Error in sensor stream for sensor ${sensor.id}:`, error)
-            setConnectionStatus((prev) => ({ ...prev, [sensor.id]: "error" }))
-
-            setStreamErrors((prev) => {
-              const errorCount = (prev[sensor.id] || 0) + 1
-
-              if (errorCount > 3) {
-                console.warn(`Sensor ${sensor.id} stream has failed ${errorCount} times`)
-              }
-
-              setSensorStatuses((prevStatuses) => ({
-                ...prevStatuses,
-                [sensor.id]: "UNKNOWN" as SensorStatus,
-              }))
-
-              return { ...prev, [sensor.id]: errorCount }
-            })
-
-            const errorCount = streamErrorsRef.current[sensor.id] || 0
-            if (errorCount > 10) {
-              console.error(`Too many failures for sensor ${sensor.id}, implementing backoff`)
-              stream.close()
-              delete eventSources.current[sensor.id]
-
-              const backoffTime = Math.min(30000 * Math.pow(2, Math.floor(errorCount / 10) - 1), 300000)
-
-              reconnectTimeouts.current[sensor.id] = setTimeout(() => {
-                console.log(
-                  `Attempting to reconnect sensor ${sensor.id} stream after ${backoffTime}ms backoff`,
-                )
-                setStreamErrors((prev) => ({ ...prev, [sensor.id]: 0 }))
-                createEventSource()
-              }, backoffTime)
-            }
-          }
-
-          stream.onopen = () => {
-            console.log(`Connected to sensor stream for sensor ${sensor.id}`)
-            setConnectionStatus((prev) => ({ ...prev, [sensor.id]: "connected" }))
-            setStreamErrors((prev) => ({ ...prev, [sensor.id]: 0 }))
-          }
-        }
-
-        createEventSource()
-      }
-    }
-
-    return () => {
-      for (const timeout of Object.values(reconnectTimeouts.current)) {
-        clearTimeout(timeout)
-      }
-    }
-  }, [sensors])
-
-  useEffect(() => {
-    return () => {
-      for (const sensorId in eventSources.current) {
-        eventSources.current[sensorId].close()
-      }
-      for (const timeout of Object.values(reconnectTimeouts.current)) {
-        clearTimeout(timeout)
-      }
-    }
+    return subscribeEvent("sensor-status", ({ id, status }: { id: string; status: SensorStatus }) => {
+      setSensorStatuses((prev) => ({ ...prev, [id]: status }))
+    })
   }, [])
+
+  const getConnection = (sensorId: string) => {
+    if (streamDown) return "error"
+    if (!sensorStatuses[sensorId] && streamState !== "open") return "connecting"
+    return "connected"
+  }
 
   useEffect(() => {
     return () => {
@@ -313,14 +221,6 @@ export default function Component({ permissions }: DeviceProps) {
         await deleteRTSPCamera(id)
         setRtspCameras(rtspCameras.filter((camera) => camera.ip !== id))
       } else if (type === "sensor") {
-        if (eventSources.current[id]) {
-          eventSources.current[id].close()
-          delete eventSources.current[id]
-        }
-        if (reconnectTimeouts.current[id]) {
-          clearTimeout(reconnectTimeouts.current[id])
-          delete reconnectTimeouts.current[id]
-        }
         await deleteSensor(id)
         setSensors(sensors.filter((sensor) => sensor.id !== id))
       }
@@ -365,20 +265,20 @@ export default function Component({ permissions }: DeviceProps) {
 
   const getStatusDisplay = (sensorId: string): string => {
     const status = sensorStatuses[sensorId]
-    const connection = connectionStatus[sensorId]
+    const connection = getConnection(sensorId)
 
     if (connection === "connecting") return "Connecting..."
-    if (connection === "error" && streamErrors[sensorId] > 3) return "Connection Error"
+    if (connection === "error") return "Connection Error"
     if (!status || status === "UNKNOWN") return "Unknown"
 
     return status
   }
 
   const getStatusColor = (sensorId: string): string => {
-    const connection = connectionStatus[sensorId]
+    const connection = getConnection(sensorId)
     const status = sensorStatuses[sensorId]
 
-    if (connection === "error" && streamErrors[sensorId] > 3) return "text-red-500"
+    if (connection === "error") return "text-red-500"
     if (connection === "connecting") return "text-yellow-500"
     if (!status || status === "UNKNOWN") return "text-gray-500"
     if (status === "HIGH") return "text-red-500"
@@ -645,7 +545,7 @@ export default function Component({ permissions }: DeviceProps) {
               <CardHeader>
                 <CardTitle className="text-zinc-50 flex justify-between items-center">
                   <span>{sensor.name}</span>
-                  {streamErrors[sensor.id] > 3 && (
+                  {streamDown && (
                     <span className="text-xs text-yellow-500" title="Connection issues detected">
                       ⚠️
                     </span>

@@ -14,6 +14,7 @@ import UserManagement from "./user-management"
 import Notifications from "./notifications"
 import Irrigation from "./irrigation"
 import { getUserMyself, logout } from "@/lib/api"
+import { closeEventStream, retainEventStream } from "@/lib/event-stream"
 import { type User, Permission } from "@/types"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
@@ -97,6 +98,7 @@ export default function TabLayout() {
   }
 
   const handleLogout = () => {
+    closeEventStream()
     logout()
     setToken(null)
     setCurrentUser(null)
@@ -104,6 +106,12 @@ export default function TabLayout() {
     localStorage.removeItem("tokenExpiry")
     router.push("/")
   }
+
+  const hasSession = !!token && !!currentUser
+  useEffect(() => {
+    if (!hasSession) return
+    return retainEventStream()
+  }, [hasSession])
 
   const handleTabChange = (value: string) => {
     router.push(value === "alarm" ? "/" : `/${value}`)
