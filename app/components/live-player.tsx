@@ -139,14 +139,12 @@ export function LivePlayer({ ip, videoRef }: LivePlayerProps) {
     }
 
     const onPlayerError = (type: string, detail: string, info?: { code?: number }) => {
-      if (
-        mpegts &&
-        type === mpegts.ErrorTypes.NETWORK_ERROR &&
-        detail === mpegts.ErrorDetails.NETWORK_STATUS_CODE_INVALID &&
-        (info?.code === 401 || info?.code === 403 || info?.code === 404)
-      ) {
-        giveUp()
-        return
+      if (mpegts && type === mpegts.ErrorTypes.NETWORK_ERROR && detail === mpegts.ErrorDetails.NETWORK_STATUS_CODE_INVALID) {
+        if (info?.code === 404) {
+          giveUp()
+          return
+        }
+        if (info?.code === 401 || info?.code === 403) setStatus("unavailable")
       }
       scheduleReconnect()
     }
