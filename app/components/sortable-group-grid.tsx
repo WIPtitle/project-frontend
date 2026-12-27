@@ -206,13 +206,11 @@ export function SortableGroupGrid<T extends { id: number }>({ items, onReorder, 
   }
 
   const handleDragEnd = (event: DragEndEvent) => {
-    finish()
     const { active, over } = event
-    if (!over || active.id === over.id) return
-    const from = items.findIndex((i) => i.id === active.id)
-    const to = items.findIndex((i) => i.id === over.id)
-    if (from < 0 || to < 0) return
-    onReorder(arrayMove(items, from, to).map((i) => i.id))
+    const from = over && active.id !== over.id ? items.findIndex((i) => i.id === active.id) : -1
+    const to = over ? items.findIndex((i) => i.id === over.id) : -1
+    if (from >= 0 && to >= 0) onReorder(arrayMove(items, from, to).map((i) => i.id))
+    finish()
   }
 
   const activeItem = activeId === null ? null : items.find((i) => i.id === activeId)

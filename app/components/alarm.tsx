@@ -19,7 +19,7 @@ import {
 import { ChevronRight, GripVertical, Pencil, Trash2 } from "lucide-react"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { SortableGroupGrid } from "@/app/components/sortable-group-grid"
-import { subscribeEvent, useEventStreamDown } from "@/lib/event-stream"
+import { onEventStreamReset, subscribeEvent, useEventStreamDown } from "@/lib/event-stream"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import {
   getDeviceGroups,
@@ -94,9 +94,16 @@ export default function Alarm({ permissions }: AlarmProps) {
   const reorderInFlight = useRef(false)
   const dragging = useRef(false)
   const refreshPending = useRef(false)
+  const refreshInFlight = useRef(false)
+  const refreshQueued = useRef(false)
+  const loadSeq = useRef(0)
+  const appliedSeq = useRef(0)
+  const groupsRef = useRef<DeviceGroup[] | null>(null)
   const liveStatus = useRef<{ [key: number]: DeviceGroupStatus }>({})
   const streamDown = useEventStreamDown()
+  groupsRef.current = deviceGroups
   const loadGroups = async (initial: boolean) => {
+    const seq = ++loadSeq.current
     const groups = await getDeviceGroups()
     const [groupSensorsData, groupCamerasData] = await Promise.all([
       Promise.all(groups.map((group) => getDeviceGroupSensors(group.id))),
@@ -110,10 +117,12 @@ export default function Alarm({ permissions }: AlarmProps) {
       newGroupCameras[group.id] = groupCamerasData[index]
     })
 
+    if (seq < appliedSeq.current) return
     if (!initial && (dragging.current || reorderInFlight.current)) {
       refreshPending.current = true
       return
     }
+    appliedSeq.current = seq
     confirmedOrder.current = groups.map((g) => g.id)
     desiredOrder.current = null
     setDeviceGroups(groups.map((g) => ({ ...g, status: liveStatus.current[g.id] ?? g.status })))
@@ -126,11 +135,27 @@ export default function Alarm({ permissions }: AlarmProps) {
       refreshPending.current = true
       return
     }
+    if (refreshInFlight.current) {
+      refreshQueued.current = true
+      return
+    }
     refreshPending.current = false
+    refreshInFlight.current = true
     try {
-      await loadGroups(false)
-    } catch (error) {
-      console.error("Failed to refresh device groups:", error)
+      do {
+        refreshQueued.current = false
+        try {
+          await loadGroups(false)
+        } catch (error) {
+          console.error("Failed to refresh device groups:", error)
+        }
+        if (dragging.current || reorderInFlight.current) {
+          refreshPending.current = refreshPending.current || refreshQueued.current
+          break
+        }
+      } while (refreshQueued.current)
+    } finally {
+      refreshInFlight.current = false
     }
   }
 
@@ -159,16 +184,29 @@ export default function Alarm({ permissions }: AlarmProps) {
   }, [])
 
   useEffect(() => {
-    const offStatus = subscribeEvent("device-group-status", ({ id, status }: { id: number; status: DeviceGroupStatus }) => {
-      liveStatus.current[id] = status
-      setDeviceGroups((prev) => (prev ? prev.map((g) => (g.id === id ? { ...g, status } : g)) : prev))
-    })
+    const offStatus = subscribeEvent(
+      "device-group-status",
+      ({ id, status }: { id: number; status: DeviceGroupStatus }, replayed) => {
+        liveStatus.current[id] = status
+        setDeviceGroups((prev) => (prev ? prev.map((g) => (g.id === id ? { ...g, status } : g)) : prev))
+        const known = groupsRef.current
+        if (!replayed && known && !known.some((g) => g.id === id)) void refreshGroupsRef.current()
+      },
+    )
     const offChanged = subscribeEvent("device-groups-changed", () => {
       void refreshGroupsRef.current()
+    })
+    const offSync = subscribeEvent("sync", () => {
+      void refreshGroupsRef.current()
+    })
+    const offReset = onEventStreamReset(() => {
+      liveStatus.current = {}
     })
     return () => {
       offStatus()
       offChanged()
+      offSync()
+      offReset()
     }
   }, [])
 
@@ -247,7 +285,9 @@ export default function Alarm({ permissions }: AlarmProps) {
           setGroupCameras((prev) => ({ ...prev, [existingGroup.id]: updatedCameras }))
         } else {
           const newGroup = await createDeviceGroup(updatedGroup)
-          setDeviceGroups((prevGroups) => [...(prevGroups || []), newGroup])
+          setDeviceGroups((prevGroups) =>
+            prevGroups?.some((group) => group.id === newGroup.id) ? prevGroups : [...(prevGroups || []), newGroup],
+          )
 
           const [newSensors, newCameras] = await Promise.all([
             updateDeviceGroupSensors(

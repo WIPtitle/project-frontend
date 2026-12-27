@@ -40,7 +40,7 @@ import {
   getCameraStreamUrl,
   getCameraSnapshot,
 } from "@/lib/api"
-import { subscribeEvent, useEventStreamDown, useEventStreamState } from "@/lib/event-stream"
+import { onEventStreamReset, subscribeEvent, useEventStreamDown, useEventStreamState } from "@/lib/event-stream"
 
 import { type RTSPCamera, type Sensor, Permission, type SensorStatus } from "@/types"
 
@@ -127,9 +127,14 @@ export default function Component({ permissions }: DeviceProps) {
   }, [])
 
   useEffect(() => {
-    return subscribeEvent("sensor-status", ({ id, status }: { id: string; status: SensorStatus }) => {
+    const offStatus = subscribeEvent("sensor-status", ({ id, status }: { id: string; status: SensorStatus }) => {
       setSensorStatuses((prev) => ({ ...prev, [id]: status }))
     })
+    const offReset = onEventStreamReset(() => setSensorStatuses({}))
+    return () => {
+      offStatus()
+      offReset()
+    }
   }, [])
 
   const getConnection = (sensorId: string) => {
