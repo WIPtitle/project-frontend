@@ -1747,3 +1747,31 @@ export const deleteIrrigationCoordinates = async (): Promise<void> => {
     throw new Error(err.detail || "Failed")
   }
 }
+
+export type CameraLiveState =
+  | { enabled: false }
+  | {
+      enabled: true
+      state: "IDLE" | "REC" | "REC_GAP" | "LIVE_STARTING" | "LIVE" | "LIVE_LINGER"
+      feeder: "rec" | "live" | "none"
+      always_recording: boolean
+      subscribers: number
+      last_rx_age_s: number | null
+    }
+
+export const getCameraLiveUrl = (cameraIp: string): string => {
+  const token = getTokenOrThrow()
+  return `${getApiBaseUrl()}/devices-manager-service/camera/${cameraIp}/live.ts?auth_token=${encodeURIComponent(token)}`
+}
+
+export const getCameraLiveState = async (cameraIp: string, signal?: AbortSignal): Promise<CameraLiveState> => {
+  const response = await fetch(`${getApiBaseUrl()}/devices-manager-service/camera/${cameraIp}/live/state`, {
+    headers: { Authorization: `Bearer ${getTokenOrThrow()}` },
+    cache: "no-store",
+    signal,
+  })
+  if (!response.ok) {
+    throw new Error("Failed to fetch camera live state")
+  }
+  return response.json()
+}

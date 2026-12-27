@@ -25,7 +25,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { Camera, Wifi, WifiOff, Loader2, RefreshCw, Download } from "lucide-react"
+import { Camera, Wifi, Loader2, RefreshCw, Download } from "lucide-react"
 
 import {
   getAllRtspCameras,
@@ -38,10 +38,11 @@ import {
   deleteSensor,
   getSensorStatusStream,
   getAvailableGpioServers,
-  getCameraStreamUrl,
   getCameraSnapshot,
 } from "@/lib/api"
 
+import { LivePlayer } from "@/app/components/live-player"
+import { getDialogFullscreenGuards, isFullscreenActive } from "@/lib/fullscreen"
 import { type RTSPCamera, type Sensor, Permission, type SensorStatus } from "@/types"
 
 type DeviceProps = {
@@ -86,8 +87,7 @@ export default function Component({ permissions }: DeviceProps) {
   }>({})
 
   const [selectedStreamCamera, setSelectedStreamCamera] = useState<RTSPCamera | null>(null)
-  const [streamLoading, setStreamLoading] = useState(false)
-  const [streamError, setStreamError] = useState(false)
+  const streamVideoRef = useRef<HTMLVideoElement>(null)
 
   // ROI drawing state
   const MAX_ROI_RECTS = 3
@@ -229,19 +229,6 @@ export default function Component({ permissions }: DeviceProps) {
       }
     }
   }, [])
-
-  useEffect(() => {
-    return () => {
-      if (!selectedStreamCamera) return
-
-      const videoElement = document.querySelector('video') as HTMLVideoElement
-      if (videoElement) {
-        videoElement.pause()
-        videoElement.removeAttribute('src')
-        videoElement.load()
-      }
-    }
-  }, [selectedStreamCamera])
 
   const handleAddDevice = (type: "camera" | "sensor") => {
     setDeviceType(type)
@@ -523,8 +510,6 @@ export default function Component({ permissions }: DeviceProps) {
 
   const handleOpenLiveStream = (camera: RTSPCamera) => {
     setSelectedStreamCamera(camera)
-    setStreamLoading(true)
-    setStreamError(false)
   }
 
   return (
@@ -712,22 +697,15 @@ export default function Component({ permissions }: DeviceProps) {
         open={!!selectedStreamCamera}
         onOpenChange={(open) => {
           if (!open) {
-            const videoElement = document.querySelector('video') as HTMLVideoElement
-            if (videoElement) {
-              videoElement.pause()
-              videoElement.removeAttribute('src')
-              const sources = videoElement.querySelectorAll('source')
-              sources.forEach(source => source.remove())
-              videoElement.load()
-            }
-
+            if (isFullscreenActive(streamVideoRef.current)) return
             setSelectedStreamCamera(null)
-            setStreamLoading(false)
-            setStreamError(false)
           }
         }}
       >
-        <DialogContent className="sm:max-w-4xl max-h-[90vh] flex flex-col bg-zinc-800 text-zinc-50">
+        <DialogContent
+          className="sm:max-w-4xl max-h-[90vh] flex flex-col bg-zinc-800 text-zinc-50"
+          {...getDialogFullscreenGuards(() => streamVideoRef.current)}
+        >
           <DialogHeader>
             <DialogTitle className="flex items-center justify-between">
               <span>Live Stream: {selectedStreamCamera?.name}</span>
@@ -737,62 +715,7 @@ export default function Component({ permissions }: DeviceProps) {
             </DialogDescription>
           </DialogHeader>
 
-          {selectedStreamCamera && (
-            <div className="flex-grow overflow-hidden relative bg-black rounded-lg">
-              {streamLoading && (
-                <div className="absolute inset-0 flex items-center justify-center bg-zinc-900 z-10">
-                  <Loader2 className="h-8 w-8 animate-spin text-zinc-400" />
-                </div>
-              )}
-              {streamError && (
-                <div className="absolute inset-0 flex flex-col items-center justify-center bg-zinc-900 z-10">
-                  <WifiOff className="h-12 w-12 text-red-500 mb-4" />
-                  <p className="text-zinc-300">Camera stream unavailable</p>
-                  <Button
-                    onClick={() => {
-                      setStreamLoading(true)
-                      setStreamError(false)
-                      const videoElement = document.querySelector('video') as HTMLVideoElement
-                      if (videoElement) {
-                        videoElement.load()
-                      }
-                    }}
-                    className="mt-4 bg-zinc-700 text-zinc-50 hover:bg-zinc-600"
-                  >
-                    Retry Connection
-                  </Button>
-                </div>
-              )}
-              {selectedStreamCamera && (
-                <video
-                  className="w-full h-full object-contain"
-                  autoPlay
-                  muted
-                  playsInline
-                  onLoadStart={() => setStreamLoading(true)}
-                  onLoadedData={() => {
-                    setStreamLoading(false)
-                    setStreamError(false)
-                  }}
-                  onError={() => {
-                    setStreamLoading(false)
-                    setStreamError(true)
-                  }}
-                  style={{
-                    display: streamError ? 'none' : 'block',
-                    pointerEvents: 'none',
-                    userSelect: 'none'
-                  }}
-                >
-                  <source
-                    src={getCameraStreamUrl(selectedStreamCamera.ip)}
-                    type="video/mp4"
-                  />
-                  Your browser does not support the video tag.
-                </video>
-              )}
-            </div>
-          )}
+          {selectedStreamCamera && <LivePlayer ip={selectedStreamCamera.ip} videoRef={streamVideoRef} />}
         </DialogContent>
       </Dialog>
 
