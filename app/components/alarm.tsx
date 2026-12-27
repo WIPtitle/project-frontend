@@ -1,7 +1,7 @@
 "use client"
 
 import { useState, useEffect, useCallback, useRef } from "react"
-import { Card, CardContent, CardHeader, CardTitle, CardFooter } from "@/components/ui/card"
+import { Card, CardFooter } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -16,8 +16,8 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog"
-import { GripVertical } from "lucide-react"
-import { GroupSection } from "@/app/components/group-section"
+import { ChevronRight, GripVertical, Pencil, Trash2 } from "lucide-react"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { SortableGroupGrid } from "@/app/components/sortable-group-grid"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import {
@@ -85,9 +85,12 @@ export default function Alarm({ permissions }: AlarmProps) {
   const [selectedGroupId, setSelectedGroupId] = useState<number | null>(null)
   const [groupError, setGroupError] = useState<string | null>(null)
   const [streamErrors, setStreamErrors] = useState<{ [key: number]: number }>({})
+  const [expandedGroups, setExpandedGroups] = useState<{ [key: number]: boolean }>({})
   const [blockedSensors, setBlockedSensors] = useState<HighSensor[] | null>(null)
 
-  const reorderRequestId = useRef(0)
+  const desiredOrder = useRef<number[] | null>(null)
+  const confirmedOrder = useRef<number[]>([])
+  const reorderInFlight = useRef(false)
   const eventSources = useRef<{ [key: number]: EventSource }>({})
   const reconnectTimeouts = useRef<{ [key: number]: NodeJS.Timeout }>({})
   const streamErrorsRef = useRef<{ [key: number]: number }>({})
@@ -181,6 +184,7 @@ export default function Alarm({ permissions }: AlarmProps) {
       setIsLoading(true)
       try {
         const groups = await getDeviceGroups()
+        confirmedOrder.current = groups.map((g) => g.id)
         setDeviceGroups(groups)
 
         // Fetch sensors and cameras for each group
@@ -322,19 +326,36 @@ export default function Alarm({ permissions }: AlarmProps) {
     }
   }
 
-  const handleReorder = async (next: DeviceGroup[]) => {
-    const previousIds = (deviceGroups ?? []).map((g) => g.id)
-    const requestId = ++reorderRequestId.current
-    setDeviceGroups(next)
+  const permuteByIds = (groups: DeviceGroup[], ids: number[]) => {
+    const rank = new Map(ids.map((id, index) => [id, index]))
+    return [...groups].sort((a, b) => (rank.get(a.id) ?? ids.length) - (rank.get(b.id) ?? ids.length))
+  }
+
+  const flushReorder = async () => {
+    if (reorderInFlight.current) return
+    reorderInFlight.current = true
     try {
-      await reorderDeviceGroups(next.map((g) => g.id))
-    } catch (error) {
-      if (requestId !== reorderRequestId.current) return
-      setDeviceGroups((prev) =>
-        prev ? [...prev].sort((a, b) => previousIds.indexOf(a.id) - previousIds.indexOf(b.id)) : prev,
-      )
-      setErrorMessage(error instanceof Error ? error.message : "Failed to reorder device groups")
+      while (desiredOrder.current && desiredOrder.current.join() !== confirmedOrder.current.join()) {
+        const sent = desiredOrder.current
+        try {
+          await reorderDeviceGroups(sent)
+          confirmedOrder.current = sent
+        } catch (error) {
+          const restored = confirmedOrder.current
+          desiredOrder.current = restored
+          setDeviceGroups((prev) => (prev ? permuteByIds(prev, restored) : prev))
+          setErrorMessage(error instanceof Error ? error.message : "Failed to reorder device groups")
+        }
+      }
+    } finally {
+      reorderInFlight.current = false
     }
+  }
+
+  const handleReorder = (ids: number[]) => {
+    desiredOrder.current = ids
+    setDeviceGroups((prev) => (prev ? permuteByIds(prev, ids) : prev))
+    void flushReorder()
   }
 
   const getStatusColor = (status: DeviceGroupStatus) => {
@@ -558,131 +579,178 @@ export default function Alarm({ permissions }: AlarmProps) {
         <SortableGroupGrid
           items={deviceGroups}
           onReorder={handleReorder}
-          renderItem={(group) => (
-            <Card key={group.id} data-testid={`group-card-${group.id}`} className="bg-zinc-800 border-zinc-700 flex flex-col flex-1">
-              <CardHeader className="p-3 pb-0">
-                <CardTitle className="text-zinc-50 text-lg flex items-center gap-2">
-                  <GripVertical
-                    data-testid={`group-grip-${group.id}`}
-                    className="h-4 w-4 shrink-0 text-zinc-500"
-                    aria-hidden="true"
-                  />
-                  <span className="flex-1 truncate">{group.name}</span>
-                  {streamErrors[group.id] > 3 && (
-                    <span className="text-xs text-yellow-500" title="Connection issues detected">
-                      ⚠️
-                    </span>
-                  )}
-                  <span className={`${getStatusColor(group.status)} font-semibold text-sm`}>
-                    Status: {statusMapping[group.status]}
-                  </span>
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="flex-grow px-3 py-0">
-                <GroupSection title="Timings" testId={`group-section-timings-${group.id}`}>
-                  <p>Wait to start alarm: {group.wait_to_start_alarm}s</p>
-                  {groupSensors[group.id]?.length > 0 && <p>Wait to fire alarm: {group.wait_to_fire_alarm}s</p>}
-                </GroupSection>
-                <GroupSection
-                  title="Sensors"
-                  count={groupSensors[group.id]?.length}
-                  testId={`group-section-sensors-${group.id}`}
+          renderItem={(group, overlay) => {
+            const sensorCount = groupSensors[group.id]?.length
+            const cameraCount = groupCameras[group.id]?.length ?? 0
+            const summary = [
+              sensorCount === undefined ? null : `${sensorCount} ${sensorCount === 1 ? "sensor" : "sensors"}`,
+              cameraCount > 0 ? `${cameraCount} ${cameraCount === 1 ? "camera" : "cameras"}` : null,
+            ]
+              .filter(Boolean)
+              .join(" · ")
+            const idle = group.status === DeviceGroupStatus.IDLE
+            const testId = (name: string) => (overlay ? undefined : `group-${name}-${group.id}`)
+            return (
+              <Card
+                data-testid={overlay ? `group-card-overlay-${group.id}` : `group-card-${group.id}`}
+                className="bg-zinc-800 border-zinc-700 w-full min-w-0"
+              >
+                <Collapsible
+                  open={!!expandedGroups[group.id]}
+                  onOpenChange={(open) => setExpandedGroups((prev) => ({ ...prev, [group.id]: open }))}
                 >
-                  <ul className="list-disc pl-5">
-                    {groupSensors[group.id]?.map((sensor) => (
-                      <li key={sensor.id}>{sensor.name}</li>
-                    ))}
-                  </ul>
-                  {groupSensors[group.id]?.length === 0 && <p className="text-zinc-400">No sensors</p>}
-                </GroupSection>
-                {groupCameras[group.id]?.length > 0 && (
-                  <GroupSection
-                    title="Detection cameras"
-                    count={groupCameras[group.id].length}
-                    testId={`group-section-cameras-${group.id}`}
-                  >
-                    <ul className="list-disc pl-5">
-                      {groupCameras[group.id].map((camera) => (
-                        <li key={camera.ip}>{camera.name}</li>
-                      ))}
-                    </ul>
-                  </GroupSection>
-                )}
-              </CardContent>
-              <CardFooter className="flex flex-col mt-auto p-3 pt-1 gap-1.5">
-                {permissions.includes(Permission.MODIFY_DEVICES) && (
-                  <div className="flex w-full">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="flex-1 mr-1 bg-zinc-700 text-zinc-50 hover:bg-zinc-600"
-                      onClick={() => handleEditGroup(group)}
-                      disabled={group.status !== DeviceGroupStatus.IDLE}
+                  <div className="flex items-start gap-2 px-3 pt-3">
+                    <GripVertical
+                      data-testid={testId("grip")}
+                      className="mt-0.5 h-4 w-4 shrink-0 text-zinc-500"
+                      aria-hidden="true"
+                    />
+                    <h3 title={group.name} className="min-w-0 flex-1 break-words text-base font-semibold leading-snug text-zinc-50 line-clamp-2">
+                      {group.name}
+                    </h3>
+                    {streamErrors[group.id] > 3 && (
+                      <span className="shrink-0 text-xs text-yellow-500" title="Connection issues detected">
+                        ⚠️
+                      </span>
+                    )}
+                    <span
+                      className={`${getStatusColor(group.status)} shrink-0 whitespace-nowrap rounded-full border border-current px-1.5 py-0.5 text-[11px] font-semibold`}
                     >
-                      Edit
-                    </Button>
-                    <AlertDialog>
-                      <AlertDialogTrigger asChild>
-                        <Button
-                          variant="destructive"
-                          size="sm"
-                          className="flex-1 ml-1 bg-red-900 hover:bg-red-800"
-                          disabled={group.status !== DeviceGroupStatus.IDLE}
-                        >
-                          Delete
-                        </Button>
-                      </AlertDialogTrigger>
-                      <AlertDialogContent className="bg-zinc-800 text-zinc-50">
-                        <AlertDialogHeader>
-                          <AlertDialogTitle>Are you sure?</AlertDialogTitle>
-                          <AlertDialogDescription>
-                            This action cannot be undone. This will permanently delete the device group.
-                          </AlertDialogDescription>
-                        </AlertDialogHeader>
-                        <AlertDialogFooter>
-                          <AlertDialogCancel className="bg-zinc-700 text-zinc-50 hover:bg-zinc-600">
-                            Cancel
-                          </AlertDialogCancel>
-                          <AlertDialogAction
-                            onClick={() => handleDelete(group.id)}
-                            className="bg-red-900 hover:bg-red-800 text-white"
-                          >
-                            Delete
-                          </AlertDialogAction>
-                        </AlertDialogFooter>
-                      </AlertDialogContent>
-                    </AlertDialog>
+                      {statusMapping[group.status]}
+                    </span>
                   </div>
-                )}
-                {permissions.includes(Permission.START_ALARM) && group.status === DeviceGroupStatus.IDLE && (
-                  <Button
-                    onClick={() => {
-                      setSelectedGroupId(group.id)
-                      setIsPinDialogOpen(true)
-                    }}
-                    disabled={isActivating[group.id]}
-                    className="w-full bg-white text-zinc-800 hover:bg-zinc-200"
-                  >
-                    Activate Alarm
-                  </Button>
-                )}
-                {permissions.includes(Permission.STOP_ALARM) && group.status !== DeviceGroupStatus.IDLE && (
-                  <Button
-                    onClick={() => {
-                      setSelectedGroupId(group.id)
-                      setIsPinDialogOpen(true)
-                    }}
-                    disabled={isDeactivating[group.id] || group.status === DeviceGroupStatus.WAITING_TO_START_LISTENING}
-                    className="w-full bg-white text-zinc-800 hover:bg-zinc-200"
-                  >
-                    {group.status === DeviceGroupStatus.WAITING_TO_START_LISTENING
-                      ? "Activating..."
-                      : "Deactivate Alarm"}
-                  </Button>
-                )}
-              </CardFooter>
-            </Card>
-          )}
+                  <div className="flex items-center gap-1 px-3 pt-1">
+                    <CollapsibleTrigger
+                      data-testid={testId("details")}
+                      className="group flex h-9 min-w-0 flex-1 items-center gap-1.5 text-sm font-medium text-zinc-300 hover:text-zinc-50"
+                    >
+                      <ChevronRight className="h-4 w-4 shrink-0 transition-transform duration-200 group-data-[state=open]:rotate-90" />
+                      <span className="shrink-0">Details</span>
+                      {summary && <span className="min-w-0 truncate text-xs font-normal text-zinc-500">{summary}</span>}
+                    </CollapsibleTrigger>
+                    {permissions.includes(Permission.MODIFY_DEVICES) && (
+                      <>
+                        <Button
+                          data-no-dnd
+                          data-testid={testId("edit")}
+                          variant="outline"
+                          size="icon"
+                          aria-label="Edit"
+                          title="Edit"
+                          className="h-9 w-9 shrink-0 bg-zinc-700 text-zinc-50 hover:bg-zinc-600"
+                          onClick={() => handleEditGroup(group)}
+                          disabled={!idle}
+                        >
+                          <Pencil className="h-4 w-4" />
+                        </Button>
+                        <AlertDialog>
+                          <AlertDialogTrigger asChild>
+                            <Button
+                              data-no-dnd
+                              data-testid={testId("delete")}
+                              variant="destructive"
+                              size="icon"
+                              aria-label="Delete"
+                              title="Delete"
+                              className="h-9 w-9 shrink-0 bg-red-900 hover:bg-red-800"
+                              disabled={!idle}
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </Button>
+                          </AlertDialogTrigger>
+                          <AlertDialogContent className="bg-zinc-800 text-zinc-50">
+                            <AlertDialogHeader>
+                              <AlertDialogTitle>Are you sure?</AlertDialogTitle>
+                              <AlertDialogDescription>
+                                This action cannot be undone. This will permanently delete the device group.
+                              </AlertDialogDescription>
+                            </AlertDialogHeader>
+                            <AlertDialogFooter>
+                              <AlertDialogCancel className="bg-zinc-700 text-zinc-50 hover:bg-zinc-600">
+                                Cancel
+                              </AlertDialogCancel>
+                              <AlertDialogAction
+                                onClick={() => handleDelete(group.id)}
+                                className="bg-red-900 hover:bg-red-800 text-white"
+                              >
+                                Delete
+                              </AlertDialogAction>
+                            </AlertDialogFooter>
+                          </AlertDialogContent>
+                        </AlertDialog>
+                      </>
+                    )}
+                  </div>
+                  <CollapsibleContent className="space-y-2 px-3 pb-1 pt-1 text-sm text-zinc-300">
+                    <div>
+                      <h4 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">Timings</h4>
+                      <p>Wait to start alarm: {group.wait_to_start_alarm}s</p>
+                      <p>Wait to fire alarm: {group.wait_to_fire_alarm}s</p>
+                    </div>
+                    <div>
+                      <h4 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">Sensors</h4>
+                      <ul className="list-disc pl-5">
+                        {groupSensors[group.id]?.map((sensor) => (
+                          <li key={sensor.id} className="break-words">
+                            {sensor.name}
+                          </li>
+                        ))}
+                      </ul>
+                      {sensorCount === 0 && <p className="text-zinc-400">No sensors</p>}
+                    </div>
+                    {cameraCount > 0 && (
+                      <div>
+                        <h4 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">
+                          Detection cameras
+                        </h4>
+                        <ul className="list-disc pl-5">
+                          {groupCameras[group.id].map((camera) => (
+                            <li key={camera.ip} className="break-words">
+                              {camera.name}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </CollapsibleContent>
+                </Collapsible>
+                <CardFooter className="flex flex-col gap-1.5 p-3">
+                  {permissions.includes(Permission.START_ALARM) && idle && (
+                    <Button
+                      data-no-dnd
+                      data-testid={testId("activate")}
+                      onClick={() => {
+                        setSelectedGroupId(group.id)
+                        setIsPinDialogOpen(true)
+                      }}
+                      disabled={isActivating[group.id]}
+                      className="w-full bg-white text-zinc-800 hover:bg-zinc-200"
+                    >
+                      Activate Alarm
+                    </Button>
+                  )}
+                  {permissions.includes(Permission.STOP_ALARM) && !idle && (
+                    <Button
+                      data-no-dnd
+                      data-testid={testId("deactivate")}
+                      onClick={() => {
+                        setSelectedGroupId(group.id)
+                        setIsPinDialogOpen(true)
+                      }}
+                      disabled={
+                        isDeactivating[group.id] || group.status === DeviceGroupStatus.WAITING_TO_START_LISTENING
+                      }
+                      className="w-full bg-white text-zinc-800 hover:bg-zinc-200"
+                    >
+                      {group.status === DeviceGroupStatus.WAITING_TO_START_LISTENING
+                        ? "Activating..."
+                        : "Deactivate Alarm"}
+                    </Button>
+                  )}
+                </CardFooter>
+              </Card>
+            )
+          }}
         />
       )}
       <Dialog
