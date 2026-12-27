@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type RefObject } from "react"
 import type mpegtsType from "mpegts.js"
 import { Loader2, Maximize, Minimize, WifiOff } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { getCameraLiveState, getCameraLiveUrl, getCameraStreamUrl } from "@/lib/api"
+import { CameraLiveStateError, getCameraLiveState, getCameraLiveUrl, getCameraStreamUrl } from "@/lib/api"
 import { useFullscreen } from "@/lib/fullscreen"
 
 type Mpegts = typeof mpegtsType
@@ -222,18 +222,34 @@ export function LivePlayer({ ip, videoRef }: LivePlayerProps) {
         startLegacy()
         return
       }
-      let enabled = false
-      try {
-        const state = await loadState()
-        enabled = state.enabled
-      } catch {}
-      if (disposed || gen !== generation) return
-      if (!enabled) {
-        startLegacy()
-        return
+      const probe = async () => {
+        reconnectTimer = undefined
+        try {
+          const state = await loadState()
+          if (disposed || gen !== generation) return
+          if (state.enabled === false) {
+            startLegacy()
+            return
+          }
+        } catch (error) {
+          if (disposed || gen !== generation) return
+          if (error instanceof CameraLiveStateError && error.status === 404) {
+            startLegacy()
+            return
+          }
+          if (error instanceof CameraLiveStateError && (error.status === 401 || error.status === 403)) {
+            setStatus("unavailable")
+          } else {
+            setStatus((s) => (s === "unavailable" ? s : "reconnecting"))
+          }
+          reconnectTimer = setTimeout(probe, delay)
+          delay = Math.min(delay * 2, BACKOFF_MAX_MS)
+          return
+        }
+        mpegts = mod
+        connect()
       }
-      mpegts = mod
-      connect()
+      await probe()
     }
 
     const releaseVideo = () => {
