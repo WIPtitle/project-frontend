@@ -1263,7 +1263,8 @@ export const getAllNotifications = async (params?: {
 }
 
 export const getSnapshotUrl = (filename: string): string => {
-  return `${getApiBaseUrl()}/notifications-service/notification/snapshot/${encodeURIComponent(filename)}`
+  const token = getTokenOrThrow()
+  return `${getApiBaseUrl()}/notifications-service/notification/snapshot/${encodeURIComponent(filename)}?auth_token=${encodeURIComponent(token)}`
 }
 
 export const getCameraStreamUrl = (cameraIp: string): string => {
