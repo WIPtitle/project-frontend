@@ -1764,14 +1764,32 @@ export const getCameraLiveUrl = (cameraIp: string): string => {
   return `${getApiBaseUrl()}/devices-manager-service/camera/${cameraIp}/live.ts?auth_token=${encodeURIComponent(token)}`
 }
 
-export const getCameraLiveState = async (cameraIp: string, signal?: AbortSignal): Promise<CameraLiveState> => {
-  const response = await fetch(`${getApiBaseUrl()}/devices-manager-service/camera/${cameraIp}/live/state`, {
-    headers: { Authorization: `Bearer ${getTokenOrThrow()}` },
-    cache: "no-store",
-    signal,
-  })
-  if (!response.ok) {
-    throw new Error("Failed to fetch camera live state")
+export class CameraLiveStateError extends Error {
+  constructor(public readonly status: number) {
+    super("Failed to fetch camera live state")
   }
-  return response.json()
+}
+
+const LIVE_STATE_TIMEOUT_MS = 4000
+
+export const getCameraLiveState = async (cameraIp: string, signal?: AbortSignal): Promise<CameraLiveState> => {
+  const controller = new AbortController()
+  const onOuterAbort = () => controller.abort()
+  if (signal?.aborted) controller.abort()
+  else signal?.addEventListener("abort", onOuterAbort, { once: true })
+  const timer = setTimeout(() => controller.abort(), LIVE_STATE_TIMEOUT_MS)
+  try {
+    const response = await fetch(`${getApiBaseUrl()}/devices-manager-service/camera/${cameraIp}/live/state`, {
+      headers: { Authorization: `Bearer ${getTokenOrThrow()}` },
+      cache: "no-store",
+      signal: controller.signal,
+    })
+    if (!response.ok) {
+      throw new CameraLiveStateError(response.status)
+    }
+    return await response.json()
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener("abort", onOuterAbort)
+  }
 }
