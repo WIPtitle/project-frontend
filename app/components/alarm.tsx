@@ -16,7 +16,7 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog"
-import { ChevronRight, GripVertical, Pencil, Trash2 } from "lucide-react"
+import { ChevronRight, GripVertical } from "lucide-react"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { SortableGroupGrid } from "@/app/components/sortable-group-grid"
 import { onEventStreamReset, subscribeEvent, useEventStreamDown } from "@/lib/event-stream"
@@ -357,7 +357,7 @@ export default function Alarm({ permissions }: AlarmProps) {
       case DeviceGroupStatus.IDLE:
         return "text-grey-500"
       case DeviceGroupStatus.ALARM:
-        return "text-red-400"
+        return "text-red-500"
       case DeviceGroupStatus.WAITING_TO_START_LISTENING:
         return "text-yellow-500"
       default:
@@ -616,11 +616,7 @@ export default function Alarm({ permissions }: AlarmProps) {
                           ⚠️
                         </span>
                       )}
-                      <span
-                        className={`${getStatusColor(group.status)} rounded-full border border-current px-2 py-0.5 text-sm font-semibold`}
-                      >
-                        {statusMapping[group.status]}
-                      </span>
+                      <p className={`${getStatusColor(group.status)} font-semibold`}>Status: {statusMapping[group.status]}</p>
                     </div>
                   </div>
                   <div className="flex items-center gap-1 px-3 pt-1">
@@ -632,58 +628,6 @@ export default function Alarm({ permissions }: AlarmProps) {
                       <span className="shrink-0">Details</span>
                       {summary && <span className="min-w-0 truncate text-xs font-normal text-zinc-400">{summary}</span>}
                     </CollapsibleTrigger>
-                    {permissions.includes(Permission.MODIFY_DEVICES) && (
-                      <>
-                        <Button
-                          data-no-dnd
-                          data-testid={testId("edit")}
-                          variant="outline"
-                          size="icon"
-                          aria-label="Edit"
-                          title="Edit"
-                          className="h-9 w-9 shrink-0 bg-zinc-700 text-zinc-50 hover:bg-zinc-600"
-                          onClick={() => handleEditGroup(group)}
-                          disabled={!idle}
-                        >
-                          <Pencil className="h-4 w-4" />
-                        </Button>
-                        <AlertDialog>
-                          <AlertDialogTrigger asChild>
-                            <Button
-                              data-no-dnd
-                              data-testid={testId("delete")}
-                              variant="destructive"
-                              size="icon"
-                              aria-label="Delete"
-                              title="Delete"
-                              className="h-9 w-9 shrink-0 bg-red-900 hover:bg-red-800"
-                              disabled={!idle}
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </Button>
-                          </AlertDialogTrigger>
-                          <AlertDialogContent className="bg-zinc-800 text-zinc-50">
-                            <AlertDialogHeader>
-                              <AlertDialogTitle>Are you sure?</AlertDialogTitle>
-                              <AlertDialogDescription>
-                                This action cannot be undone. This will permanently delete the device group.
-                              </AlertDialogDescription>
-                            </AlertDialogHeader>
-                            <AlertDialogFooter>
-                              <AlertDialogCancel className="bg-zinc-700 text-zinc-50 hover:bg-zinc-600">
-                                Cancel
-                              </AlertDialogCancel>
-                              <AlertDialogAction
-                                onClick={() => handleDelete(group.id)}
-                                className="bg-red-900 hover:bg-red-800 text-white"
-                              >
-                                Delete
-                              </AlertDialogAction>
-                            </AlertDialogFooter>
-                          </AlertDialogContent>
-                        </AlertDialog>
-                      </>
-                    )}
                   </div>
                   <CollapsibleContent className="space-y-2 px-3 pb-1 pt-1 text-sm text-zinc-300">
                     <div>
@@ -718,7 +662,53 @@ export default function Alarm({ permissions }: AlarmProps) {
                     )}
                   </CollapsibleContent>
                 </Collapsible>
-                <CardFooter className="flex flex-col gap-1.5 p-3">
+                <CardFooter className="flex flex-col p-3">
+                  {permissions.includes(Permission.MODIFY_DEVICES) && (
+                    <div className="flex w-full mb-2">
+                      <Button
+                        data-no-dnd
+                        data-testid={testId("edit")}
+                        variant="outline"
+                        className="flex-1 mr-1 bg-zinc-700 text-zinc-50 hover:bg-zinc-600"
+                        onClick={() => handleEditGroup(group)}
+                        disabled={!idle}
+                      >
+                        Edit
+                      </Button>
+                      <AlertDialog>
+                        <AlertDialogTrigger asChild>
+                          <Button
+                            data-no-dnd
+                            data-testid={testId("delete")}
+                            variant="destructive"
+                            className="flex-1 ml-1 bg-red-900 hover:bg-red-800"
+                            disabled={!idle}
+                          >
+                            Delete
+                          </Button>
+                        </AlertDialogTrigger>
+                        <AlertDialogContent className="bg-zinc-800 text-zinc-50">
+                          <AlertDialogHeader>
+                            <AlertDialogTitle>Are you sure?</AlertDialogTitle>
+                            <AlertDialogDescription>
+                              This action cannot be undone. This will permanently delete the device group.
+                            </AlertDialogDescription>
+                          </AlertDialogHeader>
+                          <AlertDialogFooter>
+                            <AlertDialogCancel className="bg-zinc-700 text-zinc-50 hover:bg-zinc-600">
+                              Cancel
+                            </AlertDialogCancel>
+                            <AlertDialogAction
+                              onClick={() => handleDelete(group.id)}
+                              className="bg-red-900 hover:bg-red-800 text-white"
+                            >
+                              Delete
+                            </AlertDialogAction>
+                          </AlertDialogFooter>
+                        </AlertDialogContent>
+                      </AlertDialog>
+                    </div>
+                  )}
                   {permissions.includes(Permission.START_ALARM) && idle && (
                     <Button
                       data-no-dnd
