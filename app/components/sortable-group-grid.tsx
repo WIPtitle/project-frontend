@@ -17,6 +17,7 @@ import {
   SortableContext,
   arrayMove,
   rectSortingStrategy,
+  verticalListSortingStrategy,
   sortableKeyboardCoordinates,
   useSortable,
 } from "@dnd-kit/sortable"
@@ -149,6 +150,7 @@ type SortableGroupGridProps<T extends { id: number }> = {
 
 export function SortableGroupGrid<T extends { id: number }>({ items, onReorder, renderItem }: SortableGroupGridProps<T>) {
   const [activeId, setActiveId] = useState<number | null>(null)
+  const [multiColumn, setMultiColumn] = useState(false)
   const guard = useRef<{ id: number; until: number } | null>(null)
 
   const sensors = useSensors(
@@ -156,6 +158,14 @@ export function SortableGroupGrid<T extends { id: number }>({ items, onReorder, 
     useSensor(GroupTouchSensor, { activationConstraint: { delay: TOUCH_DELAY_MS, tolerance: TOUCH_TOLERANCE_PX } }),
     useSensor(GroupKeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   )
+
+  useEffect(() => {
+    const query = window.matchMedia("(min-width: 768px)")
+    const sync = () => setMultiColumn(query.matches)
+    sync()
+    query.addEventListener("change", sync)
+    return () => query.removeEventListener("change", sync)
+  }, [])
 
   useEffect(() => {
     const swallow = (e: MouseEvent) => {
@@ -174,9 +184,11 @@ export function SortableGroupGrid<T extends { id: number }>({ items, onReorder, 
     }
     document.addEventListener("click", swallow, true)
     document.addEventListener("pointerdown", release, true)
+    document.addEventListener("keydown", release, true)
     return () => {
       document.removeEventListener("click", swallow, true)
       document.removeEventListener("pointerdown", release, true)
+      document.removeEventListener("keydown", release, true)
     }
   }, [])
 
@@ -211,7 +223,7 @@ export function SortableGroupGrid<T extends { id: number }>({ items, onReorder, 
       onDragEnd={handleDragEnd}
       onDragCancel={finish}
     >
-      <SortableContext items={items.map((i) => i.id)} strategy={rectSortingStrategy}>
+      <SortableContext items={items.map((i) => i.id)} strategy={multiColumn ? rectSortingStrategy : verticalListSortingStrategy}>
         <div className="grid grid-cols-1 items-start gap-3 md:grid-cols-2 lg:grid-cols-3">
           {items.map((item) => (
             <SortableItem key={item.id} id={item.id} dimmed={activeId !== null && activeId !== item.id}>
@@ -220,7 +232,7 @@ export function SortableGroupGrid<T extends { id: number }>({ items, onReorder, 
           ))}
         </div>
       </SortableContext>
-      <DragOverlay adjustScale={false}>
+      <DragOverlay adjustScale={false} style={{ pointerEvents: "none" }}>
         {activeItem ? (
           <div
             style={NO_SELECT_STYLE}

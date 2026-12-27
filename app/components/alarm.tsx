@@ -47,6 +47,8 @@ import {
   SensorsHighError,
 } from "@/types"
 
+const REORDER_TIMEOUT_MS = 10000
+
 const statusMapping: Record<DeviceGroupStatus, string> = {
   [DeviceGroupStatus.LISTENING]: "Active",
   [DeviceGroupStatus.IDLE]: "Inactive",
@@ -337,14 +339,24 @@ export default function Alarm({ permissions }: AlarmProps) {
     try {
       while (desiredOrder.current && desiredOrder.current.join() !== confirmedOrder.current.join()) {
         const sent = desiredOrder.current
+        const controller = new AbortController()
+        const timer = setTimeout(() => controller.abort(), REORDER_TIMEOUT_MS)
         try {
-          await reorderDeviceGroups(sent)
+          await reorderDeviceGroups(sent, controller.signal)
           confirmedOrder.current = sent
         } catch (error) {
           const restored = confirmedOrder.current
           desiredOrder.current = restored
           setDeviceGroups((prev) => (prev ? permuteByIds(prev, restored) : prev))
-          setErrorMessage(error instanceof Error ? error.message : "Failed to reorder device groups")
+          setErrorMessage(
+            error instanceof DOMException && error.name === "AbortError"
+              ? "Reorder request timed out"
+              : error instanceof Error
+                ? error.message
+                : "Failed to reorder device groups",
+          )
+        } finally {
+          clearTimeout(timer)
         }
       }
     } finally {
@@ -365,7 +377,7 @@ export default function Alarm({ permissions }: AlarmProps) {
       case DeviceGroupStatus.IDLE:
         return "text-grey-500"
       case DeviceGroupStatus.ALARM:
-        return "text-red-500"
+        return "text-red-400"
       case DeviceGroupStatus.WAITING_TO_START_LISTENING:
         return "text-yellow-500"
       default:
@@ -609,7 +621,7 @@ export default function Alarm({ permissions }: AlarmProps) {
                       <h3
                         title={group.name}
                         data-testid={testId("title")}
-                        className="min-w-0 break-words text-base font-semibold leading-snug text-zinc-50 line-clamp-2"
+                        className="min-w-0 break-words text-lg font-semibold leading-snug text-zinc-50 line-clamp-2"
                       >
                         {group.name}
                       </h3>
@@ -621,7 +633,7 @@ export default function Alarm({ permissions }: AlarmProps) {
                         </span>
                       )}
                       <span
-                        className={`${getStatusColor(group.status)} rounded-full border border-current px-1.5 py-0.5 text-[11px] font-semibold`}
+                        className={`${getStatusColor(group.status)} rounded-full border border-current px-2 py-0.5 text-sm font-semibold`}
                       >
                         {statusMapping[group.status]}
                       </span>
@@ -634,7 +646,7 @@ export default function Alarm({ permissions }: AlarmProps) {
                     >
                       <ChevronRight className="h-4 w-4 shrink-0 transition-transform duration-200 group-data-[state=open]:rotate-90" />
                       <span className="shrink-0">Details</span>
-                      {summary && <span className="min-w-0 truncate text-xs font-normal text-zinc-500">{summary}</span>}
+                      {summary && <span className="min-w-0 truncate text-xs font-normal text-zinc-400">{summary}</span>}
                     </CollapsibleTrigger>
                     {permissions.includes(Permission.MODIFY_DEVICES) && (
                       <>
@@ -691,12 +703,12 @@ export default function Alarm({ permissions }: AlarmProps) {
                   </div>
                   <CollapsibleContent className="space-y-2 px-3 pb-1 pt-1 text-sm text-zinc-300">
                     <div>
-                      <h4 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">Timings</h4>
+                      <h4 className="text-xs font-semibold uppercase tracking-wide text-zinc-400">Timings</h4>
                       <p>Wait to start alarm: {group.wait_to_start_alarm}s</p>
-                      <p>Wait to fire alarm: {group.wait_to_fire_alarm}s</p>
+                      {sensorCount > 0 && <p>Wait to fire alarm: {group.wait_to_fire_alarm}s</p>}
                     </div>
                     <div>
-                      <h4 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">Sensors</h4>
+                      <h4 className="text-xs font-semibold uppercase tracking-wide text-zinc-400">Sensors</h4>
                       <ul className="list-disc pl-5">
                         {groupSensors[group.id]?.map((sensor) => (
                           <li key={sensor.id} className="break-words">
@@ -708,7 +720,7 @@ export default function Alarm({ permissions }: AlarmProps) {
                     </div>
                     {cameraCount > 0 && (
                       <div>
-                        <h4 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">
+                        <h4 className="text-xs font-semibold uppercase tracking-wide text-zinc-400">
                           Detection cameras
                         </h4>
                         <ul className="list-disc pl-5">

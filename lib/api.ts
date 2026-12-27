@@ -270,7 +270,7 @@ export const updateDeviceGroup = async (id: number, group: DeviceGroup): Promise
   }
 }
 
-export const reorderDeviceGroups = async (groupIds: number[]): Promise<DeviceGroup[]> => {
+export const reorderDeviceGroups = async (groupIds: number[], signal?: AbortSignal): Promise<DeviceGroup[]> => {
   const response = await fetch(`${getApiBaseUrl()}/devices-manager-service/device-group/order`, {
     method: "PUT",
     headers: {
@@ -278,6 +278,7 @@ export const reorderDeviceGroups = async (groupIds: number[]): Promise<DeviceGro
       "Content-Type": "application/json",
     },
     body: JSON.stringify({ group_ids: groupIds }),
+    signal,
   })
 
   if (!response.ok) {
