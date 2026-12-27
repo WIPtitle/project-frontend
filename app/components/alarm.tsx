@@ -599,25 +599,33 @@ export default function Alarm({ permissions }: AlarmProps) {
                   open={!!expandedGroups[group.id]}
                   onOpenChange={(open) => setExpandedGroups((prev) => ({ ...prev, [group.id]: open }))}
                 >
-                  <div className="flex items-start gap-2 px-3 pt-3">
-                    <GripVertical
-                      data-testid={testId("grip")}
-                      className="mt-0.5 h-4 w-4 shrink-0 text-zinc-500"
-                      aria-hidden="true"
-                    />
-                    <h3 title={group.name} className="min-w-0 flex-1 break-words text-base font-semibold leading-snug text-zinc-50 line-clamp-2">
-                      {group.name}
-                    </h3>
-                    {streamErrors[group.id] > 3 && (
-                      <span className="shrink-0 text-xs text-yellow-500" title="Connection issues detected">
-                        ⚠️
+                  <div className="flex flex-wrap items-start gap-x-2 gap-y-1 px-3 pt-3">
+                    <div className="flex min-w-0 grow items-start gap-2">
+                      <GripVertical
+                        data-testid={testId("grip")}
+                        className="mt-0.5 h-4 w-4 shrink-0 text-zinc-500"
+                        aria-hidden="true"
+                      />
+                      <h3
+                        title={group.name}
+                        data-testid={testId("title")}
+                        className="min-w-0 break-words text-base font-semibold leading-snug text-zinc-50 line-clamp-2"
+                      >
+                        {group.name}
+                      </h3>
+                    </div>
+                    <div className="ml-auto flex shrink-0 items-center gap-1 whitespace-nowrap">
+                      {streamErrors[group.id] > 3 && (
+                        <span className="text-xs text-yellow-500" title="Connection issues detected">
+                          ⚠️
+                        </span>
+                      )}
+                      <span
+                        className={`${getStatusColor(group.status)} rounded-full border border-current px-1.5 py-0.5 text-[11px] font-semibold`}
+                      >
+                        {statusMapping[group.status]}
                       </span>
-                    )}
-                    <span
-                      className={`${getStatusColor(group.status)} shrink-0 whitespace-nowrap rounded-full border border-current px-1.5 py-0.5 text-[11px] font-semibold`}
-                    >
-                      {statusMapping[group.status]}
-                    </span>
+                    </div>
                   </div>
                   <div className="flex items-center gap-1 px-3 pt-1">
                     <CollapsibleTrigger
