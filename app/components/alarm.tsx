@@ -611,7 +611,7 @@ export default function Alarm({ permissions }: AlarmProps) {
                       </h3>
                     </div>
                     <div className="flex flex-wrap items-center gap-x-1 pl-6">
-                      <p className={`${getStatusColor(group.status)} font-semibold`}>{statusMapping[group.status]}</p>
+                      <p className={`${getStatusColor(group.status)} font-semibold`}>Status: {statusMapping[group.status]}</p>
                       {streamDown && (
                         <span className="text-xs text-yellow-500" title="Connection issues detected">
                           ⚠️
