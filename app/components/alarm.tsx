@@ -595,8 +595,8 @@ export default function Alarm({ permissions }: AlarmProps) {
                   open={!!expandedGroups[group.id]}
                   onOpenChange={(open) => setExpandedGroups((prev) => ({ ...prev, [group.id]: open }))}
                 >
-                  <div className="flex flex-wrap items-start gap-x-2 gap-y-1 px-3 pt-3">
-                    <div className="flex min-w-0 grow items-start gap-2">
+                  <div className="px-3 pt-3">
+                    <div className="flex min-w-0 items-start gap-2">
                       <GripVertical
                         data-testid={testId("grip")}
                         className="mt-0.5 h-4 w-4 shrink-0 text-zinc-500"
@@ -610,13 +610,13 @@ export default function Alarm({ permissions }: AlarmProps) {
                         {group.name}
                       </h3>
                     </div>
-                    <div className="ml-auto flex shrink-0 items-center gap-1 whitespace-nowrap">
+                    <div className="flex flex-wrap items-center gap-x-1 pl-6">
+                      <p className={`${getStatusColor(group.status)} font-semibold`}>{statusMapping[group.status]}</p>
                       {streamDown && (
                         <span className="text-xs text-yellow-500" title="Connection issues detected">
                           ⚠️
                         </span>
                       )}
-                      <p className={`${getStatusColor(group.status)} font-semibold`}>{statusMapping[group.status]}</p>
                     </div>
                   </div>
                   <div className="flex items-center gap-1 px-3 pt-1">
