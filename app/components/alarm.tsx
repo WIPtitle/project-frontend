@@ -16,6 +16,9 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog"
+import { GripVertical } from "lucide-react"
+import { GroupSection } from "@/app/components/group-section"
+import { SortableGroupGrid } from "@/app/components/sortable-group-grid"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import {
   getDeviceGroupStatusStream,
@@ -31,6 +34,7 @@ import {
   updateDeviceGroupCameras,
   startListening,
   stopListening,
+  reorderDeviceGroups,
 } from "@/lib/api"
 import {
   type DeviceGroup,
@@ -83,6 +87,7 @@ export default function Alarm({ permissions }: AlarmProps) {
   const [streamErrors, setStreamErrors] = useState<{ [key: number]: number }>({})
   const [blockedSensors, setBlockedSensors] = useState<HighSensor[] | null>(null)
 
+  const reorderRequestId = useRef(0)
   const eventSources = useRef<{ [key: number]: EventSource }>({})
   const reconnectTimeouts = useRef<{ [key: number]: NodeJS.Timeout }>({})
   const streamErrorsRef = useRef<{ [key: number]: number }>({})
@@ -317,6 +322,21 @@ export default function Alarm({ permissions }: AlarmProps) {
     }
   }
 
+  const handleReorder = async (next: DeviceGroup[]) => {
+    const previousIds = (deviceGroups ?? []).map((g) => g.id)
+    const requestId = ++reorderRequestId.current
+    setDeviceGroups(next)
+    try {
+      await reorderDeviceGroups(next.map((g) => g.id))
+    } catch (error) {
+      if (requestId !== reorderRequestId.current) return
+      setDeviceGroups((prev) =>
+        prev ? [...prev].sort((a, b) => previousIds.indexOf(a.id) - previousIds.indexOf(b.id)) : prev,
+      )
+      setErrorMessage(error instanceof Error ? error.message : "Failed to reorder device groups")
+    }
+  }
+
   const getStatusColor = (status: DeviceGroupStatus) => {
     switch (status) {
       case DeviceGroupStatus.LISTENING:
@@ -535,44 +555,61 @@ export default function Alarm({ permissions }: AlarmProps) {
       ) : deviceGroups === null || deviceGroups.length === 0 ? (
         <p>No device groups found.</p>
       ) : (
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {deviceGroups.map((group) => (
-            <Card key={group.id} className="bg-zinc-800 border-zinc-700 flex flex-col">
-              <CardHeader>
-                <CardTitle className="text-zinc-50 flex justify-between items-center">
-                  <span>{group.name}</span>
+        <SortableGroupGrid
+          items={deviceGroups}
+          onReorder={handleReorder}
+          renderItem={(group) => (
+            <Card key={group.id} data-testid={`group-card-${group.id}`} className="bg-zinc-800 border-zinc-700 flex flex-col flex-1">
+              <CardHeader className="p-3 pb-1">
+                <CardTitle className="text-zinc-50 text-lg flex items-center gap-2">
+                  <GripVertical
+                    data-testid={`group-grip-${group.id}`}
+                    className="h-4 w-4 shrink-0 text-zinc-500"
+                    aria-hidden="true"
+                  />
+                  <span className="flex-1 truncate">{group.name}</span>
                   {streamErrors[group.id] > 3 && (
                     <span className="text-xs text-yellow-500" title="Connection issues detected">
                       ⚠️
                     </span>
                   )}
                 </CardTitle>
+                <p className={`${getStatusColor(group.status)} font-semibold text-sm`}>
+                  Status: {statusMapping[group.status]}
+                </p>
               </CardHeader>
-              <CardContent className="flex-grow">
-                <p className={`${getStatusColor(group.status)} font-semibold`}>Status: {statusMapping[group.status]}</p>
-                <p className="text-zinc-300">Wait to start alarm: {group.wait_to_start_alarm}s</p>
-                {groupSensors[group.id]?.length > 0 && (
-                  <p className="text-zinc-300">Wait to fire alarm: {group.wait_to_fire_alarm}s</p>
-                )}
-                <h3 className="mt-2 font-semibold text-zinc-300">Sensors:</h3>
-                <ul className="list-disc pl-5 text-zinc-300">
-                  {groupSensors[group.id]?.map((sensor) => (
-                    <li key={sensor.id}>{sensor.name}</li>
-                  ))}
-                </ul>
-                {groupSensors[group.id]?.length === 0 && <p className="text-zinc-400">No sensors</p>}
+              <CardContent className="flex-grow px-3 py-1">
+                <GroupSection title="Timings" testId={`group-section-timings-${group.id}`}>
+                  <p>Wait to start alarm: {group.wait_to_start_alarm}s</p>
+                  {groupSensors[group.id]?.length > 0 && <p>Wait to fire alarm: {group.wait_to_fire_alarm}s</p>}
+                </GroupSection>
+                <GroupSection
+                  title="Sensors"
+                  count={groupSensors[group.id]?.length}
+                  testId={`group-section-sensors-${group.id}`}
+                >
+                  <ul className="list-disc pl-5">
+                    {groupSensors[group.id]?.map((sensor) => (
+                      <li key={sensor.id}>{sensor.name}</li>
+                    ))}
+                  </ul>
+                  {groupSensors[group.id]?.length === 0 && <p className="text-zinc-400">No sensors</p>}
+                </GroupSection>
                 {groupCameras[group.id]?.length > 0 && (
-                  <>
-                    <h3 className="mt-2 font-semibold text-zinc-300">Detection cameras:</h3>
-                    <ul className="list-disc pl-5 text-zinc-300">
+                  <GroupSection
+                    title="Detection cameras"
+                    count={groupCameras[group.id].length}
+                    testId={`group-section-cameras-${group.id}`}
+                  >
+                    <ul className="list-disc pl-5">
                       {groupCameras[group.id].map((camera) => (
                         <li key={camera.ip}>{camera.name}</li>
                       ))}
                     </ul>
-                  </>
+                  </GroupSection>
                 )}
               </CardContent>
-              <CardFooter className="flex flex-col mt-auto">
+              <CardFooter className="flex flex-col mt-auto p-3 pt-1">
                 {permissions.includes(Permission.MODIFY_DEVICES) && (
                   <div className="flex w-full mb-2">
                     <Button
@@ -643,8 +680,8 @@ export default function Alarm({ permissions }: AlarmProps) {
                 )}
               </CardFooter>
             </Card>
-          ))}
-        </div>
+          )}
+        />
       )}
       <Dialog
         open={isPinDialogOpen}

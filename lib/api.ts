@@ -270,6 +270,24 @@ export const updateDeviceGroup = async (id: number, group: DeviceGroup): Promise
   }
 }
 
+export const reorderDeviceGroups = async (groupIds: number[]): Promise<DeviceGroup[]> => {
+  const response = await fetch(`${getApiBaseUrl()}/devices-manager-service/device-group/order`, {
+    method: "PUT",
+    headers: {
+      Authorization: `Bearer ${getTokenOrThrow()}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ group_ids: groupIds }),
+  })
+
+  if (!response.ok) {
+    const body = await response.json().catch(() => null)
+    throw new Error(body?.message || "Failed to reorder device groups")
+  }
+
+  return await response.json()
+}
+
 export const getDeviceGroupStatusStream = (groupId: number) => {
   const token = getTokenOrThrow()
   const eventSource = new EventSource(
